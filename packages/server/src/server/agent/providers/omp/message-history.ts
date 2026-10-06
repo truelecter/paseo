@@ -1,5 +1,4 @@
 import { failedToolDetail } from "../tool-call-mapper-utils.js";
-import { mapCustomMessageToToolCall } from "../custom-message.js";
 import type {
   AgentStreamEvent,
   ToolCallDetail,
@@ -162,7 +161,7 @@ export class OmpHistoryMapper {
       {
         type: "timeline",
         provider: this.provider,
-        item: mapCustomMessageToToolCall(message, text, messageId),
+        item: { type: "assistant_message", text, messageId },
       },
     ];
   }

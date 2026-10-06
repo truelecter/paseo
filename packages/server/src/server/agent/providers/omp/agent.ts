@@ -1,7 +1,6 @@
 import { failedToolDetail } from "../tool-call-mapper-utils.js";
 import { TimelineDeliveryHistory } from "../../timeline-delivery.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
-import { mapCustomMessageToToolCall } from "../custom-message.js";
 import {
   MessageContentStream,
   type AssistantMessageContentChunk,
@@ -90,7 +89,11 @@ export { formatOmpVersionSupport, resolveOmpDiagnosticPaths } from "./provider-c
 import { applyProviderOptionsPatch } from "../../option-controls.js";
 import { assertChangesAreLive, validateProviderOptions } from "../../provider-options.js";
 import { OmpSubagentCardTracker } from "./subagent-card-tracker.js";
-import { ompSkillPromptUserText, shouldDisplayOmpCustomMessage } from "./custom-message.js";
+import {
+  ompCustomMessageId,
+  ompSkillPromptUserText,
+  shouldDisplayOmpCustomMessage,
+} from "./custom-message.js";
 import { getUserMessageText } from "./message-history.js";
 import { mapOmpSystemNoticeToNotification } from "./system-notice.js";
 import { materializeProviderImage } from "../provider-image-output.js";
@@ -811,6 +814,7 @@ export class OmpAgentSession implements AgentSession {
   private awaitingToolResults = false;
   private readonly extensionUiWaiters = new Set<() => void>();
   private readonly emittedUserMessageIds = new Set<string>();
+  private customMessageIndex = 0;
 
   private backgroundWorkItems: AgentBackgroundWorkInput[] | null = null;
   private readonly backgroundWorkWaiters = new Set<() => void>();
@@ -2565,8 +2569,14 @@ export class OmpAgentSession implements AgentSession {
             type: "timeline",
             provider: this.provider,
             turnId,
-            item:
-              item ?? mapCustomMessageToToolCall(event.message, text, `omp-custom-${randomUUID()}`),
+            item: item ?? {
+              type: "assistant_message",
+              text,
+              messageId: ompCustomMessageId(event.message, () => {
+                this.customMessageIndex += 1;
+                return this.customMessageIndex;
+              }),
+            },
           });
         }
       }
