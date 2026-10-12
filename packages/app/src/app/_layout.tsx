@@ -404,7 +404,10 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   });
 
   const cycleTheme = useCallback(() => {
-    void updateSettings({ theme: getNextThemePreference(settings.theme) });
+    void updateSettings({
+      theme: getNextThemePreference(settings.theme),
+      pluginThemeSnapshot: null,
+    });
   }, [settings.theme, updateSettings]);
 
   const isCompactLayout = useIsCompactFormFactor();
