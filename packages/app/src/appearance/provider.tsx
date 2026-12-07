@@ -63,7 +63,7 @@ function applyTheme({ preference, contributedTheme }: ApplyThemeInput): void {
 export function AppearanceProvider({ children }: { children: ReactNode }) {
   const { settings, updateSettings, isLoading } = useAppSettings();
   const [hasAppliedAppearance, setHasAppliedAppearance] = useState(false);
-  const options = usePluginThemeCatalog();
+  const { options, waitingForStoredTheme } = usePluginThemeCatalog(settings.pluginThemeSnapshot);
   const loadedHosts = useLoadedPluginHosts();
   const usesPluginTheme = settings.theme === PLUGIN_THEME_PREFERENCE;
   const { selected: live, snapshot } = useMemo(
@@ -74,9 +74,17 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
             options,
             stored: settings.pluginThemeSnapshot,
             loadedHosts,
+            waitingForStoredTheme,
           })
         : { selected: null, snapshot: settings.pluginThemeSnapshot },
-    [loadedHosts, options, settings.pluginThemeId, settings.pluginThemeSnapshot, usesPluginTheme],
+    [
+      loadedHosts,
+      options,
+      settings.pluginThemeId,
+      settings.pluginThemeSnapshot,
+      usesPluginTheme,
+      waitingForStoredTheme,
+    ],
   );
   // Until a host contributes the theme, the stored snapshot paints the app and names the picker.
   const selected = useMemo(() => {

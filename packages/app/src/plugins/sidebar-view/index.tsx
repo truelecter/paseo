@@ -1,12 +1,12 @@
 import { useTranslation } from "react-i18next";
-import { SidebarViewFrame } from "./frame";
+import { SidebarViewFrame, SidebarViewRecovery } from "./frame";
 import type { PluginSidebarViewProps } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
 import { router } from "expo-router";
 import { useMemo, useCallback, type ReactNode } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Button } from "@/components/ui/button";
+import { SidebarAgentListSkeleton } from "@/components/sidebar-agent-list-skeleton";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
 import {
@@ -20,10 +20,9 @@ import { createPluginClientStateSource } from "../client-state/source";
 import { entityRefs } from "../client-state/refs";
 import { PluginEnvironmentProvider } from "../popover";
 import { resolvePluginPlatform } from "../platform";
-import { useInstalledPlugins } from "../registry";
 import { SurfaceErrorBoundary } from "../surface-error-boundary";
 import { toPluginTheme } from "../theme";
-import { sidebarViews, type SidebarViewEntry } from "./catalog";
+import { useSidebarViewCatalog, type SidebarViewEntry } from "./catalog";
 import { useSidebarViewSelection } from "./selection";
 
 const source = createPluginClientStateSource();
@@ -31,36 +30,48 @@ const themeMapping = (theme: Theme) => ({ theme: toPluginTheme(theme) });
 
 export function SidebarViewSlot({ children, dismiss }: { children: ReactNode; dismiss(): void }) {
   const { t } = useTranslation();
-  const installed = useInstalledPlugins();
   const { state, reload, setSelection, pending, error } = useSidebarViewSelection();
+  const { entry, loading } = useSidebarViewCatalog(
+    state.status === "ready" ? state.selection : null,
+  );
   const restoreDefault = useCallback(() => setSelection("default"), [setSelection]);
   const renderError = useCallback(
     () => (
-      <View style={styles.placeholder}>
-        <Text style={styles.text}>{t("sidebar.view.failed")}</Text>
-        <Button onPress={restoreDefault} disabled={pending}>
-          {t("sidebar.view.useDefault")}
-        </Button>
-        {error ? <Text style={styles.text}>{error.message}</Text> : null}
-      </View>
+      <SidebarViewRecovery
+        message={t("sidebar.view.failed")}
+        restoreDefault={restoreDefault}
+        pending={pending}
+        error={error}
+      />
     ),
     [restoreDefault, pending, error, t],
   );
-  const entry =
-    state.status === "ready"
-      ? sidebarViews(installed).find((view) => view.id === state.selection)
-      : undefined;
-  const view = entry ? (
-    <View style={styles.content} testID="plugin-sidebar-view">
-      <SurfaceErrorBoundary
-        installation={entry.plugin}
-        Surface={entry.view.Component}
-        renderError={renderError}
-      >
-        <ThemedSidebarView entry={entry} dismiss={dismiss} uniProps={themeMapping} />
-      </SurfaceErrorBoundary>
-    </View>
-  ) : null;
+  let view: ReactNode = null;
+  if (entry) {
+    view = (
+      <View style={styles.content} testID="plugin-sidebar-view">
+        <SurfaceErrorBoundary
+          installation={entry.plugin}
+          Surface={entry.view.Component}
+          renderError={renderError}
+        >
+          <ThemedSidebarView entry={entry} dismiss={dismiss} uniProps={themeMapping} />
+        </SurfaceErrorBoundary>
+      </View>
+    );
+  } else if (loading) {
+    view = (
+      <>
+        <SidebarViewRecovery
+          message={t("common.loading")}
+          restoreDefault={restoreDefault}
+          pending={pending}
+          error={error}
+        />
+        <SidebarAgentListSkeleton />
+      </>
+    );
+  }
   return (
     <SidebarViewFrame state={state} fallback={children} reload={reload}>
       {view}
@@ -164,10 +175,8 @@ function SidebarView({
 }
 const ThemedSidebarView = withUnistyles(SidebarView);
 
-const styles = StyleSheet.create((theme) => ({
+const styles = StyleSheet.create({
   content: { flex: 1 },
-  placeholder: { padding: theme.spacing[4], gap: theme.spacing[3] },
-  text: { color: theme.colors.foreground },
-}));
+});
 
 export { SidebarViewPicker } from "./picker";

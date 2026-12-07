@@ -1,6 +1,6 @@
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { pluginRequirements } from "../support/helpers/plugin-fixture";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "../support/fixtures";
@@ -10,8 +10,15 @@ import { seedMockAgentWorkspace, openAgentRoute } from "../support/helpers/mock-
 import { getServerId } from "../support/helpers/server-id";
 import { contrastRatio } from "../../src/utils/color";
 import type { Locator, Page } from "@playwright/test";
+import { openSettings } from "../support/helpers/app";
+import { gotoWorkspace } from "../support/helpers/launcher";
+import { holdNextPluginResponses } from "../support/helpers/plugin-responses";
+import { seedWorkspace } from "../support/helpers/seed-client";
+import { leaveSettings } from "../support/helpers/sidebar-nav-settings";
 
 const PLUGIN_ID = "plugin-theme-e2e";
+
+test.use({ e2eDaemonConfig: { version: 1, daemon: { usage: { enabled: false } } } });
 
 // Catppuccin Mocha: base, text, surface0, surface1, mauve, subtext0, overlay0.
 const PLUGIN_SOURCE = `export default function contribute(plugin) {
@@ -223,6 +230,170 @@ test("applies a contributed theme and falls back when its plugin is gone", async
       .catch(() => undefined);
     await client.close().catch(() => undefined);
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("keeps the saved light theme while a startup RPC replaces its temporary dark palette", async ({
+  page,
+}, testInfo) => {
+  const pluginId = "plugin-theme-startup-e2e";
+  const themeName = "Startup theme";
+  const initialBackground = "#eff1f5";
+  const updatedBackground = "#f6edf1";
+  const initialBackgroundCss = "rgb(239, 241, 245)";
+  const updatedBackgroundCss = "rgb(246, 237, 241)";
+  const root = await mkdtemp(path.join(tmpdir(), "paseo-plugin-theme-startup-"));
+  const directory = path.join(root, "plugin");
+  const backgroundFile = path.join(root, "background.txt");
+  const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
+  const previousConfig = await client.getDaemonConfig();
+  const workspace = await seedWorkspace({
+    repoPrefix: "theme-startup-",
+    title: "Theme startup workspace",
+  });
+
+  try {
+    await mkdir(path.join(directory, "shared"), { recursive: true });
+    await writeFile(backgroundFile, initialBackground);
+    await writeFile(
+      path.join(directory, "paseo-plugin.json"),
+      JSON.stringify({ id: pluginId, requirements: pluginRequirements }),
+    );
+    await writeFile(
+      path.join(directory, "shared", "startup.ts"),
+      `import { defineRpc } from "@getpaseo/plugin";
+import { z } from "zod";
+export const startup = defineRpc({
+  name: "startup",
+  input: z.object({}),
+  output: z.object({ background: z.string() }),
+});`,
+    );
+    await writeFile(
+      path.join(directory, "index.server.ts"),
+      `import { readFile } from "node:fs/promises";
+import { startup } from "./shared/startup";
+export default function contribute(server) {
+  server.handle(startup, async () => ({
+    background: await readFile(${JSON.stringify(backgroundFile)}, "utf8"),
+  }));
+  return () => {};
+}`,
+    );
+    await writeFile(
+      path.join(directory, "index.client.ts"),
+      `import { startup } from "./shared/startup";
+export default function contribute(plugin) {
+  const id = "startup";
+  const name = ${JSON.stringify(themeName)};
+  let unregister = plugin.addTheme({
+    id,
+    name,
+    appearance: "dark",
+    colors: {
+      background: "#1e1e2e", foreground: "#cdd6f4", raised: "#313244",
+      control: "#45475a", border: "#45475a", mutedForeground: "#a6adc8", ring: "#6c7086",
+    },
+  });
+  void plugin.rpc(startup, {}).then(({ background }) => {
+    unregister();
+    unregister = plugin.addTheme({
+      id,
+      name,
+      appearance: "light",
+      colors: {
+        background, foreground: "#4c4f69", raised: "#e6e9ef", control: "#dce0e8",
+        border: "#ccd0da", mutedForeground: "#6c6f85", ring: "#9ca0b0",
+      },
+    });
+  });
+  return () => unregister();
+}`,
+    );
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await client.patchDaemonConfig({ pluginsEnabled: true });
+    await client.installDirectoryPlugin(directory);
+    await gotoWorkspace(page, workspace.workspaceId);
+    await approveClientPluginsInUi(page, [pluginId]);
+    await openSettings(page);
+    await openSettingsSection(page, "appearance");
+    const selectedTheme = page.getByRole("radio", { name: themeName, exact: true });
+    await selectedTheme.click();
+    await expect(selectedTheme).toBeChecked();
+    await leaveSettings(page);
+
+    const tabRowId = "workspace-tabs-row";
+    const tabRow = page.getByTestId(tabRowId).filter({ visible: true }).first();
+    await expect(tabRow).toHaveCSS("background-color", initialBackgroundCss);
+    await writeFile(backgroundFile, updatedBackground);
+    await page.addInitScript((testId) => {
+      const colors: string[] = [];
+      const observation = window as Window & { workspaceTabColors?: string[] };
+      observation.workspaceTabColors = colors;
+      const sample = () => {
+        const row = document.querySelector(`[data-testid="${testId}"]`);
+        if (row?.getClientRects().length) {
+          const color = getComputedStyle(row).backgroundColor;
+          if (colors.at(-1) !== color) colors.push(color);
+        }
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    }, tabRowId);
+    const reply = await holdNextPluginResponses(
+      page,
+      "plugin.catalog.get.response",
+      "plugin.rpc.invoke.response",
+    );
+    const screenshot = (name: string) =>
+      page.screenshot({
+        path: testInfo.outputPath(`${name}.png`),
+        animations: "disabled",
+        style: ".__expo_fast_refresh { display: none !important; }",
+      });
+
+    await page.reload();
+    const releaseCatalog = await reply("plugin.catalog.get.response");
+    try {
+      await expect(tabRow).toBeVisible();
+      await expect(tabRow).toHaveCSS("background-color", initialBackgroundCss);
+      await screenshot("theme-before-catalog");
+    } finally {
+      releaseCatalog();
+    }
+
+    const releaseStartup = await reply("plugin.rpc.invoke.response");
+    try {
+      await expect(tabRow).toBeVisible();
+      await expect(tabRow).toHaveCSS("background-color", initialBackgroundCss);
+      await page
+        .getByTestId("workspace-new-tab-button")
+        .filter({ visible: true })
+        .first()
+        .click({ trial: true });
+      await screenshot("theme-during-startup-rpc");
+    } finally {
+      releaseStartup();
+    }
+
+    await expect(tabRow).toHaveCSS("background-color", updatedBackgroundCss);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as Window & { workspaceTabColors?: string[] }).workspaceTabColors,
+        ),
+      )
+      .toEqual([initialBackgroundCss, updatedBackgroundCss]);
+    await screenshot("theme-after-startup-rpc");
+  } finally {
+    await client.removePlugin(pluginId).catch(() => undefined);
+    await client
+      .patchDaemonConfig({ pluginsEnabled: previousConfig.config.pluginsEnabled ?? false })
+      .catch(() => undefined);
+    await client.close();
+    await workspace.cleanup();
+    await rm(root, { recursive: true, force: true });
   }
 });
 

@@ -255,13 +255,32 @@ export class PluginRegistry {
         once: true,
       });
       const runtime = this.dependencies.createRuntime(installation, audio);
+      let setupRequests: Promise<unknown>[] | undefined = [];
       const evaluated = runPluginClientBundle(
         { serverId, pluginId: entry.id },
         entry.clientBundle,
-        runtime,
+        {
+          ...runtime,
+          rpc(contract, input) {
+            const request = runtime.rpc(contract, input);
+            setupRequests?.push(request);
+            return request;
+          },
+        },
         () => this.publish(),
       );
       Object.assign(installation, evaluated);
+      if (setupRequests.length > 0) {
+        const plugin = installation;
+        plugin.initialThemes = new Set(evaluated.themes);
+        // Attach after the entry returns so its direct RPC callbacks can register the saved palette first.
+        void Promise.allSettled(setupRequests).finally(() => {
+          if (lifetime.signal.aborted) return;
+          delete plugin.initialThemes;
+          this.publish();
+        });
+      }
+      setupRequests = undefined;
       const paseo = installation.paseo;
       installation.cleanup = async () => {
         const results = await Promise.allSettled([paseo.dispose(), evaluated.cleanup()]);

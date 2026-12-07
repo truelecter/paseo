@@ -1,6 +1,8 @@
 import { test } from "../support/fixtures";
 import { withSidebarViews } from "../support/helpers/sidebar-views";
 
+test.use({ e2eDaemonConfig: { version: 1, daemon: { usage: { enabled: false } } } });
+
 test("sidebar views replace the content, preserve chrome, and recover to the default", async ({
   page,
 }) => {
@@ -14,5 +16,13 @@ test("sidebar views replace the content, preserve chrome, and recover to the def
     await views.recoverFromFailure();
     await views.chooseWorkspaces();
     await views.disableChosenView();
+  });
+});
+
+test("a saved sidebar view waits for the plugin catalog on reload", async ({ page }, testInfo) => {
+  await withSidebarViews(page, async (views) => {
+    await views.expectDefault();
+    await views.chooseWorkspaces();
+    await views.restoreOnReload(testInfo);
   });
 });

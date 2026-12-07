@@ -28,6 +28,30 @@ export function SidebarViewFrame({
     );
   return children ?? fallback;
 }
+
+export function SidebarViewRecovery({
+  message,
+  restoreDefault,
+  pending,
+  error,
+}: {
+  message: string;
+  restoreDefault(): void;
+  pending: boolean;
+  error: Error | null;
+}) {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.failure}>
+      <Text style={styles.text}>{message}</Text>
+      <Button onPress={restoreDefault} loading={pending}>
+        {t("sidebar.view.useDefault")}
+      </Button>
+      {error ? <Text style={styles.text}>{error.message}</Text> : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create((theme) => ({
   failure: { padding: theme.spacing[4], gap: theme.spacing[3] },
   text: { color: theme.colors.foreground },

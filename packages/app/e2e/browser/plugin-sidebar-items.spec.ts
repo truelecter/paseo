@@ -29,7 +29,7 @@ import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { installUsageReportsFixture } from "../support/helpers/usage-reports";
 import { claudeAndCodexReports } from "../support/helpers/usage-sidebar-item";
-import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
+import { holdNextPluginResponses } from "../support/helpers/plugin-responses";
 
 const APP_SETTINGS_KEY = "@paseo:app-settings";
 
@@ -136,30 +136,6 @@ function sidebarFooter(page: Page): Locator {
   return visibleTestId(page, "sidebar-add-project").locator("xpath=..");
 }
 
-function isPluginCatalogResponse(message: string | Buffer): boolean {
-  if (typeof message !== "string") return false;
-  const frame = JSON.parse(message);
-  return frame.type === "session" && frame.message?.type === "plugin.catalog.get.response";
-}
-
-async function holdNextPluginCatalogResponse(page: Page) {
-  const response = Promise.withResolvers<() => void>();
-  let holdCatalog = true;
-  await page.routeWebSocket(daemonWsRoutePattern(), (socket) => {
-    const server = socket.connectToServer();
-    socket.onMessage((message) => server.send(message));
-    server.onMessage((message) => {
-      if (holdCatalog && isPluginCatalogResponse(message)) {
-        holdCatalog = false;
-        response.resolve(() => socket.send(message));
-        return;
-      }
-      socket.send(message);
-    });
-  });
-  return { response: response.promise };
-}
-
 test.describe("Plugin sidebar items", () => {
   let workspaceId: string;
   let cleanup: () => Promise<void>;
@@ -250,10 +226,10 @@ test.describe("Plugin sidebar items", () => {
     const body = page.getByText("Deploys screen body", { exact: true });
     await expect(body).toBeVisible();
     const screenUrl = page.url();
-    const catalog = await holdNextPluginCatalogResponse(page);
+    const reply = await holdNextPluginResponses(page, "plugin.catalog.get.response");
 
     await page.reload();
-    const releaseCatalog = await catalog.response;
+    const releaseCatalog = await reply("plugin.catalog.get.response");
     try {
       await expect(
         page.getByRole("progressbar", { name: "Loading plugin", exact: true }),

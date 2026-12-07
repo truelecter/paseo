@@ -4,7 +4,12 @@ import type { PluginThemeContribution } from "@getpaseo/plugin";
 import { describe, expect, it } from "vitest";
 import { darkTheme, lightTheme } from "@/styles/theme";
 import { contrastRatio } from "@/utils/color";
-import { collectPluginThemes, rememberPluginThemeHost, resolveContributedTheme } from "./themes";
+import {
+  collectPluginThemes,
+  isStoredThemeInitializing,
+  rememberPluginThemeHost,
+  resolveContributedTheme,
+} from "./themes";
 import { buildPluginTheme, parsePluginThemeContribution } from "./themes/palette";
 import { toPluginTheme } from "./theme";
 import type { InstalledPlugin } from "./types";
@@ -372,6 +377,36 @@ const MOCHA_ID = "catppuccin/theme/mocha";
 const STORED_MOCHA = { id: MOCHA_ID, serverId: "host-a", contribution: MOCHA };
 
 describe("resolveContributedTheme", () => {
+  it("keeps the saved palette until its installation replaces the initial theme or finishes setup RPCs", () => {
+    const source = installed("host-a", [MOCHA_FORK]);
+    source.initialThemes = new Set(source.themes);
+    const remote = installed("host-b", [MOCHA_FORK]);
+    const other = { ...installed("host-a", []), id: "other", initialThemes: new Set([MOCHA_FORK]) };
+    expect(isStoredThemeInitializing(STORED_MOCHA, [remote, other])).toBe(false);
+
+    function resolve() {
+      const plugins = [source];
+      return resolveContributedTheme({
+        pluginThemeId: MOCHA_ID,
+        options: collectPluginThemes(plugins, new Set(["host-a"])),
+        stored: STORED_MOCHA,
+        loadedHosts: new Set(["host-a"]),
+        waitingForStoredTheme: isStoredThemeInitializing(STORED_MOCHA, plugins),
+      });
+    }
+    expect(resolve()).toEqual({ selected: null, snapshot: STORED_MOCHA });
+    source.themes = [];
+    expect(resolve()).toEqual({ selected: null, snapshot: STORED_MOCHA });
+    source.themes = [{ ...MOCHA_FORK }];
+    expect(resolve().snapshot?.contribution).toEqual(MOCHA_FORK);
+
+    source.themes = [MOCHA_FORK];
+    delete source.initialThemes;
+    expect(resolve().selected?.contribution).toEqual(MOCHA_FORK);
+    source.themes = [];
+    expect(resolve().snapshot).toBeNull();
+  });
+
   // Plugin themes arrive with a host's plugin catalog, seconds after start on a slow connection.
   it("keeps the stored theme while no host has loaded its plugins", () => {
     expect(

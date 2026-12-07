@@ -3,14 +3,15 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { SettingsCard, SettingsRow, SettingsSection, SettingsSelect } from "@/components/settings";
 import { Button } from "@/components/ui/button";
-import { useInstalledPlugins } from "../registry";
-import { sidebarViews } from "./catalog";
+import { useSidebarViewCatalog } from "./catalog";
 import { useSidebarViewSelection } from "./selection";
 
 export function SidebarViewPicker() {
   const { t } = useTranslation();
-  const views = sidebarViews(useInstalledPlugins());
   const { state, reload, setSelection, pending, error } = useSidebarViewSelection();
+  const { entry, loading, views } = useSidebarViewCatalog(
+    state.status === "ready" ? state.selection : null,
+  );
   let content;
   if (state.status === "loading") {
     content = (
@@ -28,16 +29,16 @@ export function SidebarViewPicker() {
       </SettingsRow>
     );
   } else {
-    const missing =
-      state.selection !== "default" && !views.some((view) => view.id === state.selection);
-    const value = missing ? "default" : state.selection;
+    const unavailable = state.selection !== "default" && !entry && !loading;
+    const value = unavailable ? "default" : state.selection;
     let hint: string | undefined;
-    if (missing) hint = t("settings.appearance.sidebar.view.unavailable");
+    if (unavailable) hint = t("settings.appearance.sidebar.view.unavailable");
     if (error) hint = error.message;
     const options = [
       { value: "default", label: t("settings.appearance.sidebar.view.default") },
       ...views.map((view) => ({ value: view.id, label: view.title })),
     ];
+    if (loading) options.push({ value: state.selection, label: t("common.loading") });
     content = (
       <SettingsSelect
         label={t("settings.appearance.sidebar.view.label")}

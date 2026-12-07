@@ -22,9 +22,12 @@ export function useSidebarViewSelection(storage: SidebarViewStorage = AsyncStora
     queryFn: async () => (await storage.getItem(key)) ?? "default",
     dataShape: "value",
     immutableWhen: () => true,
+    networkMode: "always",
   });
   const save = useMutation({
     mutationFn: (selection: string) => storage.setItem(key, selection),
+    networkMode: "always",
+    scope: { id: key },
     onSuccess: (_result, selection) => {
       client.setQueryData(queryKey, selection);
     },

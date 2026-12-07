@@ -9,10 +9,12 @@ const audio = { play: async () => 0 };
 vi.mock("./navigation", () => ({
   createPluginNavigation: () => ({}),
 }));
+const rpc = vi.hoisted(() => vi.fn<() => Promise<unknown>>().mockResolvedValue(undefined));
+
 vi.mock("./client-runtime", () => ({
   createPluginClientRuntime: () => ({
     paseo: { dispose: async () => {} },
-    rpc: async () => undefined,
+    rpc,
     openSurface: () => undefined,
     openPanel: () => undefined,
     addComposerPill: () => ({ update() {}, remove() {} }),
@@ -82,6 +84,45 @@ afterEach(() => {
 });
 
 describe("PluginRegistry", () => {
+  it.each(["resolve", "reject"] as const)(
+    "finishes startup when the initial RPCs %s",
+    async (outcome) => {
+      const pending = Promise.withResolvers<unknown>();
+      rpc.mockReturnValueOnce(pending.promise);
+      const clientBundle = `(function() { return { default(plugin) {
+      plugin.rpc({}, {}).catch(() => {});
+      return () => {};
+    } }; })`;
+      pluginRegistry.installCatalog("host-a", [{ id: "palette", clientBundle }]);
+      expect(pluginRegistry.getSnapshot()[0].initialThemes).toBeDefined();
+
+      const published = Promise.withResolvers<void>();
+      const unsubscribe = pluginRegistry.subscribe(published.resolve);
+      try {
+        pending[outcome](undefined);
+        await published.promise;
+        expect(pluginRegistry.getSnapshot()[0].initialThemes).toBeUndefined();
+      } finally {
+        unsubscribe();
+      }
+    },
+  );
+
+  it("ignores an old installation's pending RPC when it has been removed", async () => {
+    const pending = Promise.withResolvers<unknown>();
+    rpc.mockReturnValueOnce(pending.promise);
+    const clientBundle = `(function() { return { default(plugin) {
+      plugin.rpc({}, {});
+      return () => {};
+    } }; })`;
+    pluginRegistry.installCatalog("host-a", [{ id: "old", clientBundle }]);
+    pluginRegistry.installCatalog("host-a", [{ id: "new", clientBundle: bundle("new") }]);
+    const before = pluginRegistry.getSnapshot();
+    pending.resolve(undefined);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(pluginRegistry.getSnapshot()).toBe(before);
+  });
+
   it("publishes synchronous setup once after storing the installation", () => {
     const snapshots: string[][] = [];
     const unsubscribe = pluginRegistry.subscribe(() => {

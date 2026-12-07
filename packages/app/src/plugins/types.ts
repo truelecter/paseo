@@ -75,6 +75,8 @@ export interface EvaluatedPlugin {
 }
 
 export interface InstalledPlugin extends EvaluatedPlugin {
+  /** Synchronously registered palettes, while RPCs started by this installation's entry are pending. */
+  initialThemes?: ReadonlySet<PluginThemeContribution>;
   lifetime: AbortController;
   /** Immutable presentation locale, refreshed without replacing the installation lifetime. */
   locale: string;

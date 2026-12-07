@@ -1114,6 +1114,12 @@ The selection persists as `theme: "plugin"` plus a `pluginThemeId` of `<pluginId
 
 Contributed themes exist only once a host's plugin catalog has loaded: seconds after start on a slow connection, and again after every reconnect, because a disconnected host's plugins are removed. App settings therefore also keep `pluginThemeSnapshot`, the palette last applied and the host that contributed it, and the appearance provider paints it until the catalog answers. On start the provider restores that host as the remembered one, and another host contributing the same id first does not replace the snapshot while its own host is still loading. The snapshot is dropped only when that host has loaded its catalog without the theme (`resolveContributedTheme` in `packages/app/src/plugins/themes/index.ts`, with the registry's loaded hosts). The app then falls back to the default preference instead of painting the reserved slot's placeholder colors.
 
+A client entry can register a default palette and start a `client.rpc` call to load its saved colors.
+If the device already has that theme's snapshot, it keeps the saved colors while those startup
+requests are pending. A new registration for the same theme takes effect immediately. Once the
+requests settle, the current registration wins, including a default the plugin keeps after a failed
+request. A device with no snapshot uses the live theme as soon as it registers.
+
 Existing plugin authors should follow the standalone [v0.8 runtime-entry migration guide](../public-docs/plugins/migration.md).
 
 See `plugin-examples/local-plugin` for a native surface, `plugin-examples/linear` for a complete

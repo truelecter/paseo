@@ -95,9 +95,13 @@ export function resolveContributedTheme(input: {
   options: readonly PluginThemeOption[];
   stored: PluginThemeSnapshot | null;
   loadedHosts: ReadonlySet<string>;
+  waitingForStoredTheme?: boolean;
 }): ContributedThemeSelection {
   const { pluginThemeId, options, stored, loadedHosts } = input;
   const selected = options.find((option) => option.id === pluginThemeId) ?? null;
+  if (stored && stored.id === pluginThemeId && input.waitingForStoredTheme) {
+    return { selected: null, snapshot: stored };
+  }
   const storedHostPending =
     stored !== null && stored.id === pluginThemeId && !loadedHosts.has(stored.serverId);
   if (selected && storedHostPending && selected.serverId !== stored.serverId) {
@@ -142,7 +146,23 @@ function supportedThemeHosts(support: ReadonlyMap<string, boolean>): Set<string>
   return serverIds;
 }
 
-export function usePluginThemeCatalog(): PluginThemeOption[] {
+export function isStoredThemeInitializing(
+  stored: PluginThemeSnapshot | null,
+  plugins: readonly InstalledPlugin[],
+): boolean {
+  if (!stored) return false;
+  const source = plugins.find(
+    (plugin) =>
+      plugin.serverId === stored.serverId &&
+      stored.id === `${plugin.id}/theme/${stored.contribution.id}`,
+  );
+  if (!source?.initialThemes) return false;
+  const live = source.themes.find((theme) => theme.id === stored.contribution.id);
+  // A replacement (or first async registration) is usable even if unrelated setup requests are still pending.
+  return !live || source.initialThemes.has(live);
+}
+
+export function usePluginThemeCatalog(stored: PluginThemeSnapshot | null) {
   const plugins = useInstalledPlugins();
   const serverIds = useMemo(
     () => [...new Set(plugins.map((plugin) => plugin.serverId))],
@@ -150,8 +170,9 @@ export function usePluginThemeCatalog(): PluginThemeOption[] {
   );
   // COMPAT(pluginThemes): added in v0.5.0, remove gate after 2027-08-20.
   const support = useHostFeatureMap(serverIds, "pluginThemes");
-  return useMemo(
+  const options = useMemo(
     () => collectPluginThemes(plugins, supportedThemeHosts(support)),
     [plugins, support],
   );
+  return { options, waitingForStoredTheme: isStoredThemeInitializing(stored, plugins) };
 }

@@ -1,14 +1,15 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type TestInfo } from "@playwright/test";
 import { approveClientPluginsInUi } from "./plugin-execution-approval";
 import { copyPluginExample } from "./plugin-fixture";
 import { connectNewWorkspaceDaemonClient } from "./new-workspace";
 import { seedWorkspace } from "./seed-client";
-import { gotoWorkspace } from "./launcher";
+import { gotoWorkspace, waitForTabBar } from "./launcher";
 import { openSidebarNavSettings, leaveSettings } from "./sidebar-nav-settings";
 import { visibleTestId } from "./plugin-sidebar-items";
 import { getServerId } from "./server-id";
+import { holdNextPluginResponses } from "./plugin-responses";
 
 export async function withSidebarViews(
   page: Page,
@@ -48,8 +49,8 @@ function sidebarViews(
   workspaceId: string,
   client: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>,
 ) {
-  const builtinRow = () =>
-    visibleTestId(page, `sidebar-workspace-row-${getServerId()}:${workspaceId}`);
+  const builtinRowId = `sidebar-workspace-row-${getServerId()}:${workspaceId}`;
+  const builtinRow = () => visibleTestId(page, builtinRowId);
   async function choose(title: string) {
     await openSidebarNavSettings(page);
     await page.getByRole("button", { name: /^View:/ }).click();
@@ -75,6 +76,47 @@ function sidebarViews(
     async chooseWorkspaces() {
       await choose("Example workspaces");
       await expectPlugin();
+    },
+    async restoreOnReload(testInfo: TestInfo) {
+      const reply = await holdNextPluginResponses(page, "plugin.catalog.get.response");
+      await page.addInitScript((testId) => {
+        const observation = window as Window & { builtinSidebarWasVisible?: boolean };
+        observation.builtinSidebarWasVisible = false;
+        const sample = () => {
+          const row = document.querySelector(`[data-testid="${testId}"]`);
+          if (row?.getClientRects().length) observation.builtinSidebarWasVisible = true;
+          else requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+      }, builtinRowId);
+      const screenshot = (name: string) =>
+        page.screenshot({
+          path: testInfo.outputPath(`${name}.png`),
+          animations: "disabled",
+          style: ".__expo_fast_refresh { display: none !important; }",
+        });
+
+      await page.reload();
+      const releaseCatalog = await reply("plugin.catalog.get.response");
+      const useDefault = page.getByRole("button", { name: "Use default view", exact: true });
+      try {
+        await waitForTabBar(page);
+        await expect(visibleTestId(page, "sidebar-global-new-workspace")).toBeVisible();
+        await expect(visibleTestId(page, "sidebar-settings")).toBeVisible();
+        await expect(useDefault).toBeVisible();
+        await expect(visibleTestId(page, "plugin-sidebar-view")).toHaveCount(0);
+        await expect(builtinRow()).toHaveCount(0);
+        await screenshot("sidebar-before-catalog");
+      } finally {
+        releaseCatalog();
+      }
+      await expectPlugin();
+      await expect(useDefault).toHaveCount(0);
+      const builtinWasVisible = await page.evaluate(
+        () => (window as Window & { builtinSidebarWasVisible?: boolean }).builtinSidebarWasVisible,
+      );
+      expect(builtinWasVisible).toBe(false);
+      await screenshot("sidebar-after-catalog");
     },
     async exerciseExamples() {
       await choose("Example agents");

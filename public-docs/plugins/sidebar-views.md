@@ -63,7 +63,10 @@ export default function contribute(client: PluginClientContext) {
 
 Registration adds an option under **Settings > Sidebar > Sidebar view**. The user selects it;
 installing the plugin leaves the current view selected. Header navigation, plugin header items,
-the callout and footer stay visible. A missing or disabled view falls back to Default view.
+the callout and footer stay visible. On startup, the sidebar shows a loading placeholder until
+the selected view arrives. You can switch to **Use default view** while waiting. If the hosts
+are offline or their catalogs do not include the view, the sidebar shows Default view and keeps
+your selection for the next connection.
 A view that throws shows a placeholder with **Use default view**.
 
 The view renders once across connected hosts. `active.workspace` and `active.agent` are refs or
